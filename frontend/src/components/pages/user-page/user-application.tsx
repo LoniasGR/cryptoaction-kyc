@@ -18,11 +18,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useConnection } from "wagmi";
 
-export function UserApplication() {
+export function UserApplication({ onSubmitted }: { onSubmitted?: () => Promise<void> }) {
   const auth = useAuth();
   const queryClient = useQueryClient();
   const { addresses } = useConnection();
-  console.log(addresses);
 
 
   const submit = useMutation({
@@ -30,6 +29,7 @@ export function UserApplication() {
     onSuccess: async () => {
       toast.success("KYC application submitted successfully!", { duration: 5000 });
       await queryClient.invalidateQueries({ queryKey: queryKeys.kycApplication(auth.userInfo!.sub) });
+      await onSubmitted?.();
     },
     onError: (error) => {
       console.error("Error submitting KYC application:", error);

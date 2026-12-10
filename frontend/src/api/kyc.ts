@@ -1,8 +1,21 @@
-import type { KYCApplication, KYCApplicationSubmit, KYCStatistics } from "@/types/kyc";
+import type { KYCApplication, KYCApplicationHistoryItem, KYCApplicationSubmit, KYCStatistics } from "@/types/kyc";
 import api from "./base";
 
-export async function submitKYCApplicationAPI(value: KYCApplicationSubmit) {
-  const response = await api.post<KYCApplicationSubmit>(
+export async function requestWalletChallenge(walletAddress: string, submissionId: string, digest: string) {
+  const response = await api.post<{ id: string; message: string; expires_at: string }>("/kyc/wallet-challenge", {
+    wallet_address: walletAddress,
+    submission_id: submissionId,
+    digest,
+  });
+  return response.data;
+}
+
+export async function submitKYCApplicationAPI(value: KYCApplicationSubmit & {
+  submissionId: string;
+  challengeId: string;
+  walletSignature: string;
+}) {
+  const response = await api.post<KYCApplication>(
     "/kyc",
     value,
     { headers: { "Content-Type": "multipart/form-data" } }
@@ -20,8 +33,15 @@ export async function fetchKYCApplicationByBlockchainId(id: string) {
   return response.data;
 }
 
-export async function fetchMyApplication() {
-  const response = await api.get<KYCApplication>(`/kyc/me`);
+export async function fetchMyApplication(blockchainAddress: string) {
+  const response = await api.get<KYCApplication>(`/kyc/me`, {
+    params: { blockchain_address: blockchainAddress },
+  });
+  return response.data;
+}
+
+export async function fetchMyApplicationHistory() {
+  const response = await api.get<KYCApplicationHistoryItem[]>("/kyc/me/applications");
   return response.data;
 }
 

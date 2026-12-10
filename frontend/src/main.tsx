@@ -7,7 +7,13 @@ import { useConnection, WagmiProvider } from 'wagmi';
 import { config } from './config/wagmi';
 import { routeTree } from './routeTree.gen';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false, // default: true
+    },
+  },
+});
 
 const router = createRouter({
   context: { queryClient, auth: undefined!, wagmiConnection: undefined! },

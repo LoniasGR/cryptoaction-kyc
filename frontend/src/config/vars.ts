@@ -1,7 +1,7 @@
 export const API_PATH = 'http://localhost:8000';
 
 export const KEYCLOAK_DATA = {
-  url: 'http://localhost:8080',
+  url: 'http://localhost:8083',
   realm: 'cryptoaction',
   clientId: 'cryptoaction-frontend',
 };

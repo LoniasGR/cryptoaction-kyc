@@ -15,10 +15,20 @@ function ApplicationStatusBadge({ status, className }: { status: KYCStatusType |
             variant = "destructive";
             message = "Rejected";
             break;
+        case KYCStatus.REVOKED:
+        case Object.keys(KYCStatus)[KYCStatus.REVOKED]:
+            variant = "destructive";
+            message = "Revoked";
+            break;
         case KYCStatus.PENDING:
         case Object.keys(KYCStatus)[KYCStatus.PENDING]:
             variant = "secondary";
             message = "Pending";
+            break;
+        case KYCStatus.EXPIRED:
+        case Object.keys(KYCStatus)[KYCStatus.EXPIRED]:
+            variant = "destructive";
+            message = "Expired";
             break;
         default:
             variant = "default";

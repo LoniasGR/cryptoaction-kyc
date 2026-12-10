@@ -1,6 +1,5 @@
 import hashlib
 import json
-import uuid
 from datetime import datetime
 from enum import Enum
 
@@ -12,9 +11,12 @@ class KYCStatus(Enum):
     APPROVED = 1
     REJECTED = 2
     PENDING = 3
+    REVOKED = 4
+    EXPIRED = 5
 
 
 class KYCApplicationCreate(BaseModel):
+    submissionId: str
     fullName: str
     email: str
     idFileHash: str
@@ -22,7 +24,9 @@ class KYCApplicationCreate(BaseModel):
 
     def to_deterministic_json(self) -> str:
         # Convert the model to a deterministic JSON string with sorted keys and no extra spaces
-        return json.dumps(self.model_dump(), sort_keys=True, separators=(",", ":"))
+        return json.dumps(
+            self.model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
 
     def create_digest(self) -> str:
         return hashlib.sha256(self.to_deterministic_json().encode()).hexdigest()
@@ -32,7 +36,8 @@ class KYCApplicationCreate(BaseModel):
 
 
 class KYCApplicationSummary(KYCApplicationCreate):
-    id: uuid.UUID
+    id: int
+    version: int
     digest: str
     submittedAt: datetime
     expiringAt: datetime | None = None
@@ -43,3 +48,5 @@ class KYCApplicationStatistics(BaseModel):
     pending_applications: int
     approved_applications: int
     rejected_applications: int
+    expired_applications: int
+    revoked_applications: int

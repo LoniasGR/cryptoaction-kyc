@@ -30,6 +30,19 @@ export const ABI = [
     "type": "event"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "evaluator",
+        "type": "address"
+      }
+    ],
+    "name": "addKYCEvaluator",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "applicants",
     "outputs": [
@@ -74,11 +87,44 @@ export const ABI = [
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "version",
+        "type": "uint256"
+      },
+      {
+        "internalType": "bool",
+        "name": "isAccepted",
+        "type": "bool"
+      }
+    ],
+    "name": "decideKYCVersion",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "getAllKycApplications",
     "outputs": [
       {
         "components": [
+          {
+            "internalType": "uint256",
+            "name": "version",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "active",
+            "type": "bool"
+          },
           {
             "internalType": "address",
             "name": "user",
@@ -100,7 +146,7 @@ export const ABI = [
             "type": "uint256"
           }
         ],
-        "internalType": "struct Applicant[]",
+        "internalType": "struct Application[]",
         "name": "",
         "type": "tuple[]"
       }
@@ -135,10 +181,39 @@ export const ABI = [
         "type": "address"
       }
     ],
-    "name": "getKYCApplication",
+    "name": "getKYCStatus",
+    "outputs": [
+      {
+        "internalType": "enum KYCStatus",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      }
+    ],
+    "name": "getLatestKYCApplication",
     "outputs": [
       {
         "components": [
+          {
+            "internalType": "uint256",
+            "name": "version",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "active",
+            "type": "bool"
+          },
           {
             "internalType": "address",
             "name": "user",
@@ -160,7 +235,7 @@ export const ABI = [
             "type": "uint256"
           }
         ],
-        "internalType": "struct Applicant",
+        "internalType": "struct Application",
         "name": "",
         "type": "tuple"
       }
@@ -176,12 +251,44 @@ export const ABI = [
         "type": "address"
       }
     ],
-    "name": "getKYCStatus",
+    "name": "getUserApplications",
     "outputs": [
       {
-        "internalType": "enum KYCStatus",
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "version",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "active",
+            "type": "bool"
+          },
+          {
+            "internalType": "address",
+            "name": "user",
+            "type": "address"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "digest",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "enum KYCStatus",
+            "name": "status",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint256",
+            "name": "expirationDate",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct Application[]",
         "name": "",
-        "type": "uint8"
+        "type": "tuple[]"
       }
     ],
     "stateMutability": "view",
@@ -236,6 +343,50 @@ export const ABI = [
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "evaluator",
+        "type": "address"
+      }
+    ],
+    "name": "removeKYCEvaluator",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      }
+    ],
+    "name": "revokeKYC",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "version",
+        "type": "uint256"
+      }
+    ],
+    "name": "revokeKYCVersion",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   }
 ] as const;

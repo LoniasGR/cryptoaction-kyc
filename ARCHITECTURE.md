@@ -1,140 +1,136 @@
 # CryptoAction Architecture
 
-## Scope and Source of Truth
+## Scope and Sources of Truth
 
-CryptoAction is a KYC application with a React single-page application, a FastAPI backend, PostgreSQL, IPFS, Keycloak, and a Solidity KYC contract. The currently configured blockchain is a local Hardhat JSON-RPC node at `http://127.0.0.1:8545`. The Besu network in `besu-test-network/` is separate from this KYC runtime configuration.
-
-The application has two complementary records for an application:
+CryptoAction is a KYC application with a React single-page frontend, a FastAPI metadata API, PostgreSQL, Kubo IPFS, Keycloak, and a Solidity contract (on a Hardhat JSON-RPC network for demonstration purposes).
 
 | Concern | Current source of truth |
 | --- | --- |
-| Applicant name, email, document CID, application UUID, and timestamps | PostgreSQL |
-| Document bytes | IPFS via the Kubo node |
-| Applicant wallet address, integrity digest, and KYC status | KYC smart contract |
+| Applicant name, email, document CID, Keycloak subject, wallet address, and submission timestamps | PostgreSQL |
+| Identity-document bytes | IPFS |
+| Applicant wallet address, integrity digest, and application status | KYC smart contract |
 | User identity and `User` / `Admin` roles | Keycloak access token |
+| Wallet account and transaction signing | Connected browser wallet (MetaMask through wagmi) |
 
-The backend joins the SQL record to the contract record by `blockchainAddress`. It returns a `verified` flag after recomputing a SHA-256 digest from the database fields and comparing it with the contract digest. It returns status from the contract, not from a database status column.
+The backend stores and serves application metadata and documents. It does not read from or write to the contract. The frontend obtains contract status and digest directly from the connected wallet's RPC provider and joins that data with API metadata by wallet and digest. The database has no KYC status or active column; both are contract-derived. The optional SQL `expiringAt` field is not currently maintained by contract decisions.
 
 ## Runtime Components
 
 ```mermaid
 flowchart LR
-  user["KYC user"] --> browser["React / Vite frontend"]
-  admin["KYC admin"] --> browser
+  user["Applicant"] --> browser["React / Vite frontend"]
+  admin["Administrator"] --> browser
 
   browser -->|"OIDC login, PKCE"| keycloak["Keycloak\ncryptoaction realm"]
   browser -->|"Bearer-token REST API"| api["FastAPI backend"]
-  browser -->|"JSON-RPC, createKYCApplication"| rpc["Hardhat node\n127.0.0.1:8545"]
+  browser -->|"wagmi / JSON-RPC"| rpc["Hardhat node"]
+  wallet["MetaMask"] -->|"account and transaction signer"| browser
 
-  api -->|"validate JWT and roles"| keycloak
-  api --> sql[("PostgreSQL\nKYC metadata")]
-  api -->|"add / cat"| ipfs["Kubo IPFS API\n127.0.0.1:5001"]
-  api -->|"web3.py calls / transaction"| rpc
-  rpc --> contract["KYC.sol\ncontract state"]
+  api -->|"verify JWT and roles"| keycloak
+  api --> sql[("PostgreSQL\nApplication metadata")]
+  api -->|"add / cat"| ipfs["Kubo IPFS API"]
+  rpc --> contract["KYC Smart Contract\nApplication state"]
 
   ipfs --> doc["Identity-document bytes"]
 ```
 
-`compose.yml` starts Keycloak, PostgreSQL, and IPFS. The backend is started separately and initialises SQL tables, a web3 contract binding, and the IPFS client in its FastAPI lifespan. The frontend has fixed development endpoints for those services and the deployed local contract address.
+`compose.yml` starts Keycloak, PostgreSQL, and IPFS. Hardhat, FastAPI, and the Vite frontend are run separately. FastAPI creates its SQL tables and initializes the IPFS client during startup. The frontend uses a wagmi configuration for the local `Cryptoaction` chain (chain ID `31337`), a local RPC endpoint, and the configured contract address.
 
-## Actors and Use Cases
+## Frontend and API Responsibilities
 
-```mermaid
-flowchart LR
-  applicant([Applicant])
-  evaluator([Administrator])
-  keycloak["Authenticate with Keycloak"]
-  apply["Submit KYC application"]
-  viewown["View own application and document"]
-  review["List and inspect applications"]
-  decide["Approve or reject application"]
-  verify["Verify stored-data digest"]
+The frontend uses Keycloak OIDC with PKCE for application identity and roles. Authenticated routes also require a connected wallet; the wallet route redirects users to connect MetaMask and switches the connection to the configured chain. Wallet connection and Keycloak login are distinct requirements.
 
-  applicant --> keycloak
-  applicant --> apply
-  applicant --> viewown
-  evaluator --> keycloak
-  evaluator --> review
-  evaluator --> decide
-  evaluator --> verify
-  keycloak --> apply
-  keycloak --> viewown
-  keycloak --> review
-  keycloak --> decide
-  apply --> verify
-  review --> verify
-```
+The FastAPI routes currently provide:
 
-The landing page uses Keycloak resource roles to show the User or Admin path. The route guard requires an authenticated session. The backend is the enforcement point: users may create an application and read their own application; admins can list, obtain statistics, read any application, and decide an application. An admin is explicitly blocked from `POST /kyc`.
+| Route | Access | Responsibility |
+| --- | --- | --- |
+| `POST /kyc` | User role; Admin users are explicitly rejected | Upload a document to IPFS and persist application metadata |
+| `POST /kyc/wallet-challenge` | User role; Admin users are explicitly rejected | Create a one-time challenge for a wallet and application digest |
+| `GET /kyc` | Admin role | List stored application metadata and compute each record's digest |
+| `GET /kyc/me` | User role | Return the subject's latest application, optionally filtered by wallet |
+| `GET /kyc/me/applications` | User role | List the subject's application history |
+| `GET /kyc/{blockchain_address}` | Admin role | Return metadata for an applicant wallet and computed digest |
+| `GET /ipfs/{file_hash}` | No authentication | Fetch document bytes from IPFS and stream them inline |
 
-## User Applies for KYC
+There are no backend KYC statistics or approve/reject endpoints in the current router. The frontend calculates administrator statistics from on-chain status queries and submits decisions directly to the contract.
+
+## Applicant Submission
 
 ```mermaid
 sequenceDiagram
   autonumber
   actor User as Applicant
-  participant FE as React frontend
-  participant HC as Hardhat KYC contract
+  participant FE as Frontend
+  participant Wallet as MetaMask
+  participant HC as KYC contract
   participant API as FastAPI backend
-  participant IPFS as Kubo IPFS
-  participant DB as PostgreSQL
+  participant IPFS as IPFS
+  participant DB as Database
 
-  User->>FE: Authenticate and enter name, email, private key, document
-  FE->>FE: Derive wallet address from entered private key
-  FE->>FE: Calculate CID locally from selected file
-  FE->>FE: SHA-256 stable JSON of name, email, address, local CID
-  FE->>HC: createKYCApplication(address, digest)
-  HC-->>FE: Pending application transaction completes
-  FE->>API: POST /kyc multipart document and fields with Bearer token
-  API->>API: Reject Admin role use token sub as SQL application ID
-  API->>IPFS: Add document bytes
-  IPFS-->>API: Stored document CID
-  API->>DB: Insert name, email, stored CID, wallet address, timestamps
-  DB-->>API: Application row
-  API-->>FE: 201 Created
+  User->>FE: Sign in, connect wallet, enter details, select document
+  FE->>FE: Create request fingerprint
+  FE->>API: Request wallet challenge for submission and digest
+  API-->>FE: One-time challenge and expiry
+  FE->>Wallet: Request challenge signature
+  Wallet-->>FE: Signature
+  FE->>Wallet: Request create KYC Request
+  Wallet->>HC: Sign and submit transaction
+  HC->>HC: Create request in pending state
+  HC-->>FE: Transaction on-chain completes
+  FE->>API: POST /kyc with fields, document, and signed challenge
+  API->>API: Verify user and wallet signature
+  API->>IPFS: Upload document
+  IPFS-->>API: Return stored document CID
+  API->>DB: Verify digest, consume challenge, store user data
+  DB-->>API: Persisted application metadata
+  API-->>FE: Created response
+  FE-->>User: KYC Request submitted
 ```
 
-The contract transaction is performed before the REST submission. `createKYCApplication` records the wallet address, supplied digest, `Pending` status, and a zero `expirationDate`; it does not receive document bytes or personal data. The contract does not require `msg.sender == user`, so this function accepts an arbitrary `user` address from any transaction sender, subject only to the one-application-per-address check.
+The browser computes the CID and application digest, requests a backend challenge tied to the authenticated user, wallet and digest, and asks the connected wallet to sign it. It then calls `createKYCApplication(bytes32)`. The contract records `msg.sender` as the applicant. After the transaction completes, the frontend separately posts the form data, file and signed challenge to the API. The backend verifies the signature without reading the chain, independently uploads the file, checks the resulting digest, and consumes the challenge atomically with the database insert.
 
-The browser computes a document CID for the digest, but it does not send that CID to the backend. The backend independently adds the uploaded bytes to IPFS and stores the returned CID. Integrity verification therefore depends on both implementations producing the same CID for the same file. This is an implementation dependency, not an enforced protocol guarantee; a CID mismatch makes the API report `verified: false`.
+The user page lists metadata for all applications belonging to the signed-in
+user. It matches applications to on-chain history for the connected wallet by
+wallet and digest; status and active state for other wallets require connecting
+those wallets. Missing or ambiguous matches are displayed as unavailable.
 
-## Admin Evaluates KYC
+This flow deliberately has no backend web3 transaction or signer. It spans two independent systems: if the contract transaction succeeds but the API/IPFS operation fails, the chain can contain an application without a matching metadata row. The UI reports the transaction hash and submission ID for reconciliation rather than silently treating the two writes as atomic.
+
+## Administrator Review
 
 ```mermaid
 sequenceDiagram
   autonumber
   actor Admin as Administrator
-  participant FE as React frontend
+  participant FE as Frontend
+  participant Wallet as MetaMask
+  participant HC as KYC contract
   participant API as FastAPI backend
-  participant DB as PostgreSQL
-  participant HC as Hardhat KYC contract
-  participant IPFS as Kubo IPFS
+  participant DB as Database
+  participant IPFS as IPFS
 
-  Admin->>FE: Open Admin Dashboard
-  FE->>API: GET /kyc with Bearer token
-  API->>API: Require Admin role
-  API->>HC: getAllKycApplications and status queries
-  API->>DB: Find SQL row by each wallet address
-  API->>API: Recompute digest compare to contract digest
-  API-->>FE: Applications, on-chain status, and verified flag
-  Admin->>FE: Open application and view identity document
-  FE->>API: GET /kyc/{applicationId}
-  API->>HC: getKYCApplication(wallet address)
-  API->>DB: Get applicant metadata
-  API-->>FE: Application details and digest verification result
-  FE->>API: GET /ipfs/{cid}
-  API->>IPFS: cat(cid)
-  IPFS-->>API: Document bytes
-  API-->>FE: Stream detected MIME type inline
-  Admin->>FE: Confirm approve or reject
-  FE->>API: PUT /kyc/{applicationId}/approve or /reject
-  API->>API: Require Admin role
-  API->>HC: decideKYC(wallet address, accepted boolean)
-  HC-->>API: Transaction hash returned by web3.py
-  API-->>FE: Decision response
+  Admin->>FE: Sign in, connect evaluator wallet
+  FE->>HC: Read all applications and status counts
+  HC-->>FE: On-chain addresses, data fingerprints, and statuses
+  FE->>API: GET KYC Requests with token
+  API->>DB: Read applicant metadata
+  API-->>FE: Metadata and recomputed data fingerprints
+  FE->>FE: Join records by wallet - verify integrity
+  FE-->>Admin: KYC Requests
+  Admin->>FE: Open KYC Request and view document
+  FE->>API: GET user's data
+  FE->>API: GET user's files
+  API->>IPFS: Fetch user's documents
+  IPFS-->>FE: Stream document
+  FE-->>Admin: KYC Request view
+  Admin->>Wallet: Approve or Reject
+  Wallet->>HC: Submit decision transaction
+  HC-->>FE: Decision transaction completes
 ```
 
-The backend changes the contract status through `decideKYC`; the contract permits only addresses supplied as `kycEvaluators` at deployment. The configured local evaluator is Hardhat account 0. The REST admin role and contract evaluator role are separate authorization systems and must refer to a backend transaction sender that is also an evaluator.
+The administrator view combines the API's SQL metadata with `getAllKycApplications()` results from the contract. It matches by wallet and digest and refuses ambiguous matches. Approval and rejection are signed by the connected wallet and call `decideKYCVersion` for the selected on-chain version; the API does not persist a decision.
+
+Keycloak's `Admin` role protects the metadata list/detail API calls and controls the frontend's application role paths. Separately, the contract's evaluator allowlist controls on-chain administrator reads and decisions; existing evaluators can add or remove evaluators. An authenticated Keycloak administrator therefore also needs to connect a wallet present in that allowlist to use the on-chain admin functionality.
 
 ## Contract Model
 
@@ -142,14 +138,19 @@ The backend changes the contract status through `decideKYC`; the contract permit
 classDiagram
   class KYC {
     +address[] kycEvaluators
-    +createKYCApplication(address, bytes32)
+    +createKYCApplication(bytes32)
+    +haveApplied()
     +decideKYC(address, bool)
-    +getKYCApplication(address) Applicant
+    +decideKYCVersion(address, uint256, bool)
+    +revokeKYCVersion(address, uint256)
+    +getLatestKYCApplication(address) Application
     +getKYCStatus(address) KYCStatus
-    +getAllKycApplications() Applicant[]
+    +getAllKycApplications() Application[]
     +getAllKycByStatus(KYCStatus) address[]
   }
-  class Applicant {
+  class Application {
+    +uint256 version
+    +bool active
     +address user
     +bytes32 digest
     +KYCStatus status
@@ -161,71 +162,72 @@ classDiagram
     Accepted = 1
     Rejected = 2
     Pending = 3
+    Revoked = 4
+    Expired = 5
   }
-  KYC --> Applicant : stores per address
-  Applicant --> KYCStatus
+  KYC --> Application : stores history per address
+  Application --> KYCStatus
 ```
 
-At deployment, `smart-contracts/ignition/modules/KYC.ts` configures Hardhat account 0 as the sole evaluator. The local deployment address in the frontend and backend defaults is `0x5fbdb2315678afecb367f032d93f642f64180aa3`. The contract emits `KYCStatusChanged` for each decision. It has no event for application creation and no function that updates `expirationDate`; as written that field remains zero.
+`createKYCApplication` appends a pending, inactive application. An evaluator can approve an individual version, making it active for 365 days without deactivating earlier approvals. Revocation is also version-specific; getters report expired applications as inactive. The latest version and the active applications are therefore distinct. Applicant-only reads require the applicant's account, while list and status-filter reads require an evaluator.
 
-## Data, Integrity, and Storage Boundaries
+The Ignition module configures Hardhat account 0 (`0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266`) as the local evaluator. The frontend's development configuration uses contract address `0x5fbdb2315678afecb367f032d93f642f64180aa3`.
+
+## Data and Integrity
 
 ```mermaid
 flowchart TB
-  subgraph private["Personal-data boundary"]
-    db[("PostgreSQL\nname, email, CID, wallet address")]
-    ipfs["IPFS\nidentity-document content"]
-  end
-  subgraph public_or_permissioned["Blockchain boundary"]
-    chain["KYC contract\naddress, SHA-256 digest, status, expirationDate"]
-  end
-  source["Canonical JSON fields\nfullName, email, blockchainAddress, idFileHash"] --> hash["SHA-256"]
-  hash --> chain
-  db --> source
-  ipfs -->|"CID stored in DB"| db
+  form["fullName, email, blockchainAddress, selected file"]
+  file["Selected document"]
+  cid["Browser-calculated CID"]
+  digest["SHA-256 of stable JSON\n(submissionId, fullName, email, blockchainAddress, idFileHash)"]
+  contract["KYC contract\nwallet address, digest, status"]
+  api["FastAPI"]
+  ipfs["IPFS\nuploaded document bytes"]
+  db["PostgreSQL\nprofile fields, API-returned CID,\nwallet address, subject, timestamps"]
+
+  form --> digest
+  file --> cid --> digest
+  digest --> contract
+  form --> api
+  file --> api --> ipfs
+  ipfs -->|"stored CID"| db
+  form --> db
+  db -->|"recomputed digest"| digest
 ```
 
-The intended integrity relation is:
+The intended digest is:
 
 $$
-\mathrm{digest} = \mathrm{SHA256}(\mathrm{canonicalJSON}(\mathrm{fullName}, \mathrm{email}, \mathrm{blockchainAddress}, \mathrm{idFileHash}))
+\mathrm{digest} = \mathrm{SHA256}(\mathrm{stableJSON}(\mathrm{submissionId}, \mathrm{fullName}, \mathrm{email}, \mathrm{blockchainAddress}, \mathrm{idFileHash}))
 $$
 
-The frontend uses `json-stable-stringify`, a Web Crypto SHA-256 digest, an `0x`-prefixed hex value, and a locally calculated CID. The backend uses sorted, compact `json.dumps`, `hashlib.sha256`, the CID returned by its IPFS upload, and compares the returned hex without a prefix. The key order is compatible because both are sorted, but the protocol has no shared server-issued digest or CID assertion, so both the CID construction and the full field serialization must remain compatible.
+The frontend uses `json-stable-stringify` and Web Crypto SHA-256, then prefixes the hexadecimal digest with `0x` for the contract call. The backend uses sorted, compact `json.dumps` and `hashlib.sha256`, returning the digest without the prefix; the frontend adds `0x` when comparing that value with the contract's `bytes32`. The frontend computes the CID from the selected file, whereas the backend uploads the bytes independently and stores IPFS's returned CID. Digest verification therefore relies on both CID implementations returning the same value and on both JSON serializations remaining compatible. The frontend compares the on-chain digest to the digest recomputed from API metadata; a mismatch is displayed as invalid or modified metadata.
 
-IPFS is used as content-addressed storage, not as an access-control system. The backend retrieves a CID from IPFS and streams it under `GET /ipfs/{file_hash}` after detecting its MIME type. This route currently has no authentication or ownership/role check.
+PostgreSQL stores application metadata with an integer application ID, a Keycloak subject UUID, and a unique per-user version. Contract versions are scoped to a wallet, not a user. IPFS stores document content. The API's `/ipfs/{file_hash}` route streams content with a detected MIME type but does not enforce document ownership or require authentication; an IPFS CID is not an access-control mechanism.
 
-## Security Model
+## Security Boundaries and Limitations
 
-### Trust Boundaries and Controls
-
-| Boundary | Current control | Security property |
+| Boundary | Current control | Limitation |
 | --- | --- | --- |
-| User or admin to frontend | Keycloak OIDC with PKCE; browser refreshes access tokens | Authenticated browser session |
-| Frontend to FastAPI | Bearer token injected by Axios; backend verifies JWT signature, audience, and Keycloak signing algorithm | Backend endpoint authentication |
-| REST authorization | Backend reads `resource_access.cryptoaction-backend.roles`; `Admin` is needed for review and decisions | Role-based access control at API boundary |
-| Backend to PostgreSQL | Database credentials from environment variables; Docker publishes port only on loopback | Metadata persistence and local network exposure reduction |
-| Backend to IPFS | Kubo API is bound to loopback in Compose | Backend is the intended uploader/fetcher |
-| Browser/backend to contract | Contract evaluator allowlist protects `decideKYC` and evaluator-only reads | On-chain decision authorization |
-| SQL record to contract record | SHA-256 digest comparison and wallet-address join | Tamper-evident comparison when all inputs match |
+| Browser identity | Keycloak OIDC with PKCE and a one-time signed wallet challenge bound to the user and application | The signature proves wallet control at signing time, not permanent ownership or transaction confirmation; offline verification does not support ERC-1271 wallets |
+| Frontend to API | Axios attaches/refreshed Keycloak bearer token; FastAPI verifies JWT signature, audience, and Keycloak signing algorithm | CORS currently allows all origins with credentials |
+| REST authorization | `User` / `Admin` roles are read from the `cryptoaction-backend` client roles | API role does not grant on-chain evaluator privileges |
+| Browser to contract | MetaMask supplies account and signs transactions; contract checks applicant/evaluator permissions | Local chain and fixed development configuration are not a production network setup |
+| Document retrieval | API fetches content from Kubo | `/ipfs/{file_hash}` is unauthenticated and does not check ownership or role |
+| Metadata integrity | Frontend compares SQL-derived digest with the contract digest | CID and serialization compatibility are required; the chain transaction and metadata write are not atomic |
+| Local services | PostgreSQL and Kubo API are bound to loopback in Compose | Kubo's swarm ports are published on the host interfaces |
 
-### Current Security Limitations
+The private-key-entry flow described in older versions of this document has been removed: the frontend now uses a connected MetaMask account instead of accepting a user's private key. This does not make the rest of the setup production-ready; chain configuration, evaluator provisioning, API-origin policy, and document authorization still require deployment-specific controls.
 
-These are properties of the present implementation, not claims of protection:
+## Development Setup
 
-1. The KYC form labels `blockchainAddress` as "Private Key" and passes its value to `privateKeyToAccount`. This exposes a user private key to frontend JavaScript, browser memory, console logging of the account, and the network-origin trust boundary. It is not MetaMask integration.
-2. The frontend uses viem's Hardhat test client and a fixed local RPC endpoint. This is a development-only signing model and has no user wallet approval flow.
-3. `GET /ipfs/{file_hash}` does not require a token or authorize access to a document. Possession or discovery of a CID is sufficient to request the document through the API. A CID is an identifier, not a confidentiality control.
-4. The FastAPI CORS configuration allows every origin while also allowing credentials. Origin restrictions should be explicitly configured for the deployed frontend.
-5. Contract read functions require `msg.sender` to be the applicant or an on-chain evaluator. The backend web3 wrapper does not set a `from` address for its restricted calls, and it does not configure an explicit transaction signer for `decideKYC`. A working deployment therefore requires the node to supply an evaluator sender; this dependency is not represented in backend configuration.
-6. The REST Admin role does not itself confer on-chain evaluator privileges. Keycloak role assignment and the contract's immutable evaluator array must be administered consistently.
-7. The contract's `createKYCApplication` accepts a `user` argument without requiring it to match `msg.sender`. An arbitrary sender can reserve another address with a digest, causing an availability/identity-binding risk.
-8. Application creation crosses two independent systems: the chain transaction succeeds before the database/IPFS request. A failure in the second step leaves an on-chain application without a matching SQL/IPFS record; the reverse can occur if the frontend transaction does not complete before the API request is made.
-9. Status is contract-derived, but expiration is not. The Solidity `expirationDate` is never written, and the backend approval condition compares an enum to an integer, so the current code does not set the SQL `expiringAt` timestamp on approval.
-10. Application listing and statistics rely on contract calls. Contract availability, deployment-address consistency, and the backend caller identity are service dependencies for otherwise database-backed screens.
+The local development sequence is:
 
-## Deployment and Operational Notes
+1. Start the local Hardhat node in `smart-contracts`.
+2. Deploy the KYC contract using the Ignition module on the localhost network.
+3. Start Keycloak, PostgreSQL, and IPFS with `docker compose up -d`.
+4. Start FastAPI from `backend`.
+5. Start the Vite frontend from `frontend`.
 
-The documented startup order is: run the Hardhat node, deploy `KYC.sol` with Ignition, start Compose services, start FastAPI, then start the Vite frontend. The backend and frontend each default to the local Hardhat address, so redeploying creates a coordination requirement to update both configuration values. Smart-contract tests cover pending creation, acceptance, status filtering, and the status-change event; no backend or frontend test suite currently demonstrates the complete KYC workflow.
-
-For a production security design, use a wallet provider rather than collecting private keys, require authenticated and authorized document retrieval, keep a server-side signing key in a managed secret store or use an evaluator wallet service, make on-chain application creation bind `msg.sender` to the applicant, define one canonical CID/digest creation protocol, and record/reconcile transaction receipts across the chain and database boundary.
+The wallet must be connected to the local chain (chain ID `31337`), and its account must be funded for transactions. The frontend and backend-related environment/configuration values are maintained separately; after a new contract deployment, ensure the frontend's configured contract address points to that deployment. Only the frontend currently performs contract calls.

@@ -2,7 +2,7 @@ import os
 
 from fastapi.security import OAuth2AuthorizationCodeBearer
 
-OIDC_URL = os.environ.get("OIDC_URL", "http://localhost:8080")
+OIDC_URL = os.environ.get("OIDC_URL", "http://localhost:8083")
 REALM = os.environ.get("REALM", "cryptoaction")
 CLIENT_ID = os.environ.get("CLIENT_ID", "cryptoaction-backend")
 

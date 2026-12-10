@@ -13,7 +13,7 @@ function Home() {
       <Card className="mx-auto mt-20 flex flex-col items-center justify-center gap-4 max-w-200 self-center">
         <h1 className="text-4xl font-bold mb-15">Welcome to CryptoAction</h1>
         <Button onClick={() => login()}>
-          Login
+          Login / Register
         </Button>
       </Card>
     );
@@ -21,7 +21,7 @@ function Home() {
   return (
     <Card className="mx-auto mt-20 flex flex-col items-center justify-center gap-4 max-w-200 self-center">
       <h1 className="text-4xl font-bold mb-15">Welcome to CryptoAction</h1>
-      { hasRole('User') && (
+      { hasRole('User') && !hasRole('Admin') && (
       <Button onClick={() => {
         navigate({ to: '/user' });
       }}>

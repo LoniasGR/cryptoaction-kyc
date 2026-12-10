@@ -44,20 +44,28 @@ function AdminTable() {
     // Off-chain fields (name, submission date, file hash, etc.) come from the backend, but the
     // displayed status always reflects the live on-chain value.
     const data = useMemo<KYCApplication[]>(() => {
-        if (!query.data) return [];
-        if (!onChainApplications) return query.data;
+        const applications = query.data;
+        if (!applications) return [];
 
-        const onChainByAddress = new Map(
-            onChainApplications.map((applicant) => [applicant.user.toLowerCase(), applicant]),
-        );
-
-        return query.data.map((application) => {
-            const onChainApplication = onChainByAddress.get(application.blockchainAddress.toLowerCase());
-            if (!onChainApplication) return application;
+        const onChain = onChainApplications ?? [];
+        return applications.map((application) => {
+            const wallet = application.blockchainAddress.toLowerCase();
+            const matches = onChain.filter(
+                (other) => other.user.toLowerCase() === wallet
+                    && other.digest.toLowerCase() === `0x${application.digest}`.toLowerCase(),
+            );
+            const onChainApplication = matches[0];
+            const matchingRecords = applications.filter(
+                (other) => other.blockchainAddress.toLowerCase() === wallet
+                    && other.digest === application.digest,
+            );
+            const verified = matchingRecords.length === 1 && matches.length === 1;
             return {
                 ...application,
-                status: onChainApplication.status,
-                verified: onChainApplication.digest === `0x${application.digest}`,
+                status: verified ? onChainApplication?.status : undefined,
+                active: verified ? onChainApplication?.active : undefined,
+                verified,
+                chainVersion: verified ? onChainApplication?.version.toString() : undefined,
             };
         });
     }, [query.data, onChainApplications]);
@@ -81,12 +89,19 @@ function AdminTable() {
         }),
         columnHelper.accessor("status", {
             header: "Status",
-            cell: (info) => <ApplicationStatusBadge status={info.getValue()} />,
+            cell: (info) => info.getValue() === undefined
+                ? "Unavailable"
+                : <ApplicationStatusBadge status={info.getValue()} />,
             footer: (info) => info.column.id,
         }),
         columnHelper.accessor("verified", {
             header: "Digest Verified",
             cell: (info) => info.getValue() ? "OK" : <p className="text-red-500">NOT VALID</p>,
+            footer: (info) => info.column.id,
+        }),
+        columnHelper.accessor("active", {
+            header: "Active",
+            cell: (info) => info.getValue() === undefined ? "Unavailable" : info.getValue() ? "Yes" : "No",
             footer: (info) => info.column.id,
         }),
         columnHelper.accessor("submittedAt", {
@@ -100,16 +115,21 @@ function AdminTable() {
         columnHelper.display({
             id: "actions",
             header: "Actions",
-            cell: (info) =>
+            cell: (info) => info.row.original.verified ? (
                 <Button variant="link">
                     <Link
                         to="/admin/$address"
                         params={{
                             address: info.row.original.blockchainAddress,
+                        }}
+                        search={{
+                            applicationId: info.row.original.id,
+                            chainVersion: info.row.original.chainVersion,
                         }}>
                         {info.row.original.status === KYCStatus.PENDING ? "Review" : "View"}
                     </Link>
                 </Button>
+            ) : "Unavailable",
         }),
     ]);
     const table = useTable({

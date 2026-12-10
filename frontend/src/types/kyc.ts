@@ -5,6 +5,8 @@ export enum KYCStatus {
   APPROVED,
   REJECTED,
   PENDING,
+  REVOKED,
+  EXPIRED,
 }
 
 export const KYCStatusSchema = z.enum(KYCStatus);
@@ -27,6 +29,7 @@ export const KYCApplicationSubmitSchema = KYCApplicationExtendedSchema.extend({
 
 export const KYCApplicationSubmitToHash = KYCApplicationExtendedSchema.extend({
   idFileHash: z.string(),
+  submissionId: z.uuid(),
 });
 
 export const KYCApplicationSubmitWithDigestSchema = KYCApplicationSubmitSchema.extend({
@@ -34,11 +37,15 @@ export const KYCApplicationSubmitWithDigestSchema = KYCApplicationSubmitSchema.e
 });
 
 export const KYCApplicationSchema = KYCApplicationBaseSchema.extend({
-  id: z.string(),
+  id: z.number(),
+  version: z.number(),
+  submissionId: z.uuid(),
   idFileHash: z.string(),
   digest: z.string(),
   verified: z.boolean(),
-  status: KYCStatusSchema,
+  active: z.boolean().optional(),
+  chainVersion: z.string().optional(),
+  status: KYCStatusSchema.optional(),
   submittedAt: z.date(),
   blockchainAddress: z.string(),
   expiringAt: z.date().nullable().optional(),
@@ -49,11 +56,16 @@ export const KYCStatisticsSchema = z.object({
   pending_applications: z.number(),
   approved_applications: z.number(),
   rejected_applications: z.number(),
+  expired_applications: z.number(),
+  revoked_applications: z.number(),
 });
 
 export const Hex32ByteSchema = z.string().regex(/^0x[a-fA-F0-9]{64}$/, { message: "Must be a 32-byte hex string" });
 
 export type KYCApplication = z.infer<typeof KYCApplicationSchema>;
+export type KYCApplicationHistoryItem = Pick<KYCApplication, "id" | "version" | "blockchainAddress" | "digest" | "idFileHash"> & {
+  submittedAt: string;
+};
 export type KYCApplicationBase = z.infer<typeof KYCApplicationBaseSchema>;
 export type KYCApplicationSubmit = z.infer<typeof KYCApplicationSubmitSchema>;
 export type KYCApplicationSubmitToHash = z.infer<typeof KYCApplicationSubmitToHash>;

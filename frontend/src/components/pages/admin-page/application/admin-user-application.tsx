@@ -1,38 +1,41 @@
 import { generateFileUrl } from '@/api/file';
-import { decideKYC } from '@/api/kyc';
 import { ApplicationStatusBadge } from '@/components/application-status-badge';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { queryKeys } from '@/config/queryKeys';
-import { decideKYCOnChain } from '@/services/kyc';
+import { decideKYCOnChain, calculateGasPrice } from '@/services/kyc';
 import { KYCStatus, type KYCStatusType } from '@/types/kyc';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLoaderData, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { useConnection } from 'wagmi';
 
 // Pending decision describes the button that the admin has clicked but has not yet confirmed.
-type PendingDecision = 'approve' | 'reject' | null;
+type ApprovalDecision = 'approve' | 'reject' | null;
 
 function ApplicationComponent() {
   const { application, dbApplication } = useLoaderData({ from: "/_authenticated/_wallet-connected/admin/$address" });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { address: adminAddress } = useConnection();
+  const [gasPrice, setGasPrice] = useState<bigint | null>(null);
+  const [approvalDecision, setApprovalDecision] = useState<ApprovalDecision>(null);
 
-  const [pendingDecision, setPendingDecision] = useState<PendingDecision>(null);
+  const status: KYCStatusType = application.status;
+  const calculateGas = async (decision: 'approve' | 'reject') => {
+    const gp = await calculateGasPrice(application.user, application.version, decision === 'approve', adminAddress!);
+    setGasPrice(gp);
+  };
 
-  const status: KYCStatusType | undefined = application
-    ? (KYCStatus[application.status] as KYCStatusType)
-    : dbApplication?.status;
 
   const mutation = useMutation({
     mutationFn: async (decision: 'approve' | 'reject') => {
       if (!application.user) {
         throw new Error('Blockchain address for this application is not known yet');
       }
-      await decideKYCOnChain(application.user, decision === 'approve', adminAddress!);
+      await decideKYCOnChain(application.user, application.version, decision === 'approve', adminAddress!);
     },
     onSuccess: async () => {
       await Promise.all([
@@ -40,7 +43,10 @@ function ApplicationComponent() {
       ]);
       navigate({ to: '/admin' });
     },
-    onSettled: () => setPendingDecision(null),
+    onError: (error) => {
+      toast.error(`Failed to submit KYC decision: ${error.message}`);
+    },
+    onSettled: () => setApprovalDecision(null),
   });
 
   return (
@@ -51,7 +57,7 @@ function ApplicationComponent() {
             <ApplicationStatusBadge className="ml-7" status={status} />
           </CardAction>
           <CardHeader className="text-center">
-            <CardTitle>Application Details - {dbApplication?.id}</CardTitle>
+            <CardTitle>Application Details - {dbApplication?.id}- Version {dbApplication?.version}</CardTitle>
             <CardDescription>
               <p><span className="font-bold">Applicant:</span> {dbApplication!.fullName} | <span className="font-bold">Submitted at:</span> {new Date(dbApplication!.submittedAt).toLocaleDateString()} {new Date(dbApplication!.submittedAt).toLocaleTimeString()}</p>
               <p className="mt-5"><span className="font-bold">Wallet Address:</span> {dbApplication!.blockchainAddress}</p>
@@ -68,26 +74,27 @@ function ApplicationComponent() {
             <CardTitle>Decision Panel</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 min-h-35 lg:min-h-50">
-            <Button disabled={status?.toLowerCase() === 'approved'} variant="default" onClick={() => setPendingDecision('approve')}>Approve</Button>
-            <Button disabled={status?.toLowerCase() === 'rejected'} variant="destructive" onClick={() => setPendingDecision('reject')}>Reject</Button>
+            <Button hidden={application.status === KYCStatus.PENDING} variant="default" onClick={async () => { setApprovalDecision('approve'); await calculateGas('approve');  }}>Approve</Button>
+            <Button hidden={application.status !== KYCStatus.PENDING} variant="default" onClick={async () => { setApprovalDecision('approve'); await calculateGas('approve');  }}>Approve</Button>
+            <Button hidden={application.status !== KYCStatus.PENDING} variant="destructive" onClick={async () => { setApprovalDecision('reject');await calculateGas('reject');  }}>Reject</Button>
             <Link to="/admin" className={buttonVariants({ variant: "secondary", className: "mt-auto" })}>Back</Link>
 
           </CardContent>
         </Card>
       </div>
       <ConfirmDialog
-        open={pendingDecision !== null}
-        onOpenChange={(open) => !open && setPendingDecision(null)}
-        title={pendingDecision === 'approve' ? 'Approve application?' : 'Reject application?'}
+        open={approvalDecision !== null}
+        onOpenChange={(open) => !open && setApprovalDecision(null)}
+        title={approvalDecision === 'approve' ? 'Approve application?' : 'Reject application?'}
         description={
-          pendingDecision === 'approve'
-            ? `This will approve the KYC application for ${dbApplication?.fullName ?? 'this applicant'}.`
-            : `This will reject the KYC application for ${dbApplication?.fullName ?? 'this applicant'}.`
+          approvalDecision === 'approve'
+            ? `This will approve the KYC application for ${dbApplication?.fullName ?? 'this applicant'}. Gas fee estimate: ${gasPrice ?? 'N/A'}`
+            : `This will reject the KYC application for ${dbApplication?.fullName ?? 'this applicant'}. Gas fee estimate: ${gasPrice ?? 'N/A'}`
         }
-        confirmLabel={pendingDecision === 'approve' ? 'Approve' : 'Reject'}
-        confirmVariant={pendingDecision === 'approve' ? 'default' : 'destructive'}
+        confirmLabel={approvalDecision === 'approve' ? 'Approve' : 'Reject'}
+        confirmVariant={approvalDecision === 'approve' ? 'default' : 'destructive'}
         isLoading={mutation.isPending}
-        onConfirm={() => pendingDecision && mutation.mutate(pendingDecision)}
+        onConfirm={() => approvalDecision && mutation.mutate(approvalDecision)}
       />
     </div>
   );
