@@ -20,7 +20,7 @@ function SelectWallet() {
   const { redirect } = Route.useSearch();
   const connect = useConnect();
   const disconnect = useDisconnect();
-  const { address, chainId, isConnected, connector } = useConnection();
+  const { address, chainId, isConnected } = useConnection();
   const connectors = useConnectors();
   const navigate = useNavigate();
   const switchChain = useSwitchChain();

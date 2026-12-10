@@ -105,19 +105,38 @@ export async function decideKYCOnChain(userAddress: string, version: bigint, isA
     return tx;
 }
 
-export async function calculateGasPrice(userAddress: string, version: bigint, isAccepted: boolean, adminAddress: `0x${string}`) {
+export async function revokeKYCOnChain(userAddress: string, version: bigint, adminAddress: `0x${string}`) {
     requireCryptoactionChain();
-    console.log(`Calculating gas for user: ${userAddress}, version: ${version}, isAccepted: ${isAccepted}`);
+    const tx = await writeContract(config, {
+        abi: ABI,
+        address: ETHEREUM_DATA.contractAddress,
+        chainId: cryptoaction.id,
+        functionName: "revokeKYCVersion",
+        args: [userAddress as `0x${string}`, version],
+        account: adminAddress,
+    });
+    const receipt = await waitForTransactionReceipt(config, { chainId: cryptoaction.id, hash: tx });
+    if (receipt.status !== 'success') {
+        throw new Error('The blockchain revocation transaction failed.');
+    }
+    return tx;
+}
+
+export async function calculateKYCActionGas(userAddress: string, version: bigint, action: 'approve' | 'reject' | 'revoke', adminAddress: `0x${string}`) {
+    requireCryptoactionChain();
     const gas = await estimateGas(config, {
-        data: encodeFunctionData({
+        data: action === 'revoke' ? encodeFunctionData({
+            abi: ABI,
+            functionName: "revokeKYCVersion",
+            args: [userAddress as `0x${string}`, version],
+        }) : encodeFunctionData({
             abi: ABI,
             functionName: "decideKYCVersion",
-            args: [userAddress as `0x${string}`, version, isAccepted],
+            args: [userAddress as `0x${string}`, version, action === 'approve'],
         }),
         to: ETHEREUM_DATA.contractAddress,
         chainId: cryptoaction.id,
         account: adminAddress
     });
-    console.log(`Estimated gas price: ${gas}`);
     return gas;
 }

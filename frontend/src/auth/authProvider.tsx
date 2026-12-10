@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, use, useEffect, useState } from 'react';
 import { keycloak } from '@/auth/keycloak';
 import { type KeycloakLoginOptions, type KeycloakLogoutOptions, type KeycloakUserInfo } from 'keycloak-js';
 import { backendClientId } from '#/config/vars';
@@ -58,7 +58,7 @@ const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 };
 
 const useAuth = () => {
-  const context = useContext(AuthContext);
+  const context = use(AuthContext);
   if (context === undefined) {
     throw new Error('useAuth must be used within an AuthProvider');
   }
